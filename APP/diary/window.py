@@ -623,9 +623,9 @@ class HealthItemDialog(QDialog):
         self.unit_input.setMaxLength(50)
         self.unit_input.setPlaceholderText("例如：公里、分钟、次")
         self.unit_amount_input = QDoubleSpinBox()
-        self.unit_amount_input.setRange(0.01, 1_000_000)
+        self.unit_amount_input.setRange(1, 1_000_000)
         self.unit_amount_input.setDecimals(2)
-        self.unit_amount_input.setSingleStep(0.5)
+        self.unit_amount_input.setSingleStep(1)
         self.unit_amount_input.setValue(1)
         self.points_input = QDoubleSpinBox()
         self.points_input.setRange(0, 1_000_000)
@@ -755,9 +755,9 @@ class HealthRecordDialog(QDialog):
                 item["id"],
             )
         self.quantity_input = QDoubleSpinBox()
-        self.quantity_input.setRange(0.01, 1_000_000)
+        self.quantity_input.setRange(1, 1_000_000)
         self.quantity_input.setDecimals(2)
-        self.quantity_input.setSingleStep(0.1)
+        self.quantity_input.setSingleStep(1)
         self.date_input = QDateEdit()
         self.date_input.setCalendarPopup(True)
         self.date_input.setDisplayFormat("yyyy-MM-dd")
@@ -833,7 +833,7 @@ class HealthRecordDialog(QDialog):
             self.quantity_input.value() / factor * unit_points
             * (1 if kind == "reward" else -1)
         )
-        self.preview_label.setText(f"本次 {points:+.2f} 分")
+        self.preview_label.setText(f"本记录将 {points:+.2f} 分")
 
     def data(self) -> dict:
         day = self.date_input.date()
@@ -865,7 +865,7 @@ class HealthWindow(QDialog):
         layout = QVBoxLayout(self)
         tabs = QTabWidget()
         tabs.addTab(self._build_records_tab(), "记录")
-        tabs.addTab(self._build_items_tab(), "项目设置")
+        tabs.addTab(self._build_items_tab(), "加减分项")
         tabs.addTab(self._build_stats_tab(), "统计")
         layout.addWidget(tabs, 1)
         self.refresh_items()
@@ -887,9 +887,9 @@ class HealthWindow(QDialog):
         self.item_combo = QComboBox()
         self.item_combo.setMinimumWidth(320)
         self.quantity_input = QDoubleSpinBox()
-        self.quantity_input.setRange(0.01, 1_000_000)
+        self.quantity_input.setRange(1, 1_000_000)
         self.quantity_input.setDecimals(2)
-        self.quantity_input.setSingleStep(0.1)
+        self.quantity_input.setSingleStep(1)
         self.time_edit = QTimeEdit()
         self.time_edit.setDisplayFormat("HH:mm")
         self.time_edit.setTime(QTime.currentTime())
@@ -897,21 +897,23 @@ class HealthWindow(QDialog):
         self.note_input.setMaxLength(200)
         self.preview_label = QLabel()
         self.add_button = QPushButton("添加记录")
-        grid.addWidget(QLabel("日期"), 0, 0)
+        grid.setColumnMinimumWidth(0, 100)
+        grid.setColumnMinimumWidth(2, 100)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(3, 1)
+        grid.addWidget(QLabel("日期"), 0, 0, alignment=Qt.AlignHCenter | Qt.AlignVCenter)
         grid.addWidget(self.date_edit, 0, 1)
-        grid.addWidget(QLabel("项目"), 0, 2)
-        grid.addWidget(self.item_combo, 0, 3)
-        grid.addWidget(QLabel("数量"), 1, 0)
-        grid.addWidget(self.quantity_input, 1, 1)
-        grid.addWidget(QLabel("时间"), 1, 2)
-        grid.addWidget(self.time_edit, 1, 3)
-        grid.addWidget(QLabel("备注"), 2, 0)
-        grid.addWidget(self.note_input, 2, 1, 1, 2)
+        grid.addWidget(QLabel("时间"), 0, 2, alignment=Qt.AlignHCenter | Qt.AlignVCenter)
+        grid.addWidget(self.time_edit, 0, 3)
+        grid.addWidget(QLabel("项目"), 1, 0, alignment=Qt.AlignHCenter | Qt.AlignVCenter)
+        grid.addWidget(self.item_combo, 1, 1)
+        grid.addWidget(QLabel("数量"), 1, 2, alignment=Qt.AlignHCenter | Qt.AlignVCenter)
+        grid.addWidget(self.quantity_input, 1, 3)
+        grid.addWidget(QLabel("备注"), 2, 0, alignment=Qt.AlignHCenter | Qt.AlignVCenter)
+        grid.addWidget(self.note_input, 2, 1)
         grid.addWidget(self.add_button, 2, 3)
         layout.addWidget(form_box)
-        layout.addWidget(self.preview_label)
-        self.day_summary_label = QLabel()
-        layout.addWidget(self.day_summary_label)
+        layout.addWidget(self.preview_label, alignment=Qt.AlignHCenter | Qt.AlignVCenter)
         self.records_table = QTableWidget(0, 5)
         self.records_table.setHorizontalHeaderLabels(
             ["时间", "项目", "数量", "得分", "备注"]
@@ -929,6 +931,8 @@ class HealthWindow(QDialog):
             QAbstractItemView.EditTrigger.NoEditTriggers
         )
         layout.addWidget(self.records_table, 1)
+        self.day_summary_label = QLabel()
+        layout.addWidget(self.day_summary_label)
         buttons = QHBoxLayout()
         self.edit_record_button = QPushButton("编辑记录")
         self.delete_record_button = QPushButton("删除记录")
@@ -987,7 +991,7 @@ class HealthWindow(QDialog):
             * (1 if item["kind"] == "reward" else -1)
         )
         self.quantity_input.setSuffix(f" {item['unit_label']}")
-        self.preview_label.setText(f"本次 {points:+.2f} 分")
+        self.preview_label.setText(f"本记录将 {points:+.2f} 分")
 
     def refresh_day(self) -> None:
         day = self.date_edit.date().toPython()
@@ -998,8 +1002,8 @@ class HealthWindow(QDialog):
             return
         data = self.day_data
         self.day_summary_label.setText(
-            f"净分 {data['score']:+.2f}　加分 {data['reward_points']:+.2f}　"
-            f"减分 {data['penalty_points']:+.2f}　记录 {data['record_count']} 条"
+            f"{data['record_count']} 条记录：净分 {data['score']:+.2f}　加分 {data['reward_points']:+.2f}　"
+            f"减分 {data['penalty_points']:+.2f}"
         )
         records = data["records"]
         self.records_table.setRowCount(len(records))
@@ -1106,7 +1110,7 @@ class HealthWindow(QDialog):
         layout = QVBoxLayout(page)
         self.items_table = QTableWidget(0, 6)
         self.items_table.setHorizontalHeaderLabels(
-            ["名称", "类型", "单位", "每单位分值", "状态", "备注"]
+            ["名称", "单位", "类型", "每单位分值", "状态", "备注"]
         )
         self.items_table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
@@ -1151,9 +1155,9 @@ class HealthWindow(QDialog):
         for row, item in enumerate(items):
             values = [
                 item["name"],
-                "加分" if item["kind"] == "reward" else "减分",
-                f"{item['unit_label']}（单位量 {item['unit_factor']:g}）",
-                f"{item['unit_points']:.2f}",
+                f"{item['unit_factor']:g} {item['unit_label']}",
+                "加" if item["kind"] == "reward" else "减",
+                f"{item['unit_points']:.2f} 分",
                 "已归档" if item["archived"] else "启用",
                 item["note"],
             ]
@@ -1266,17 +1270,18 @@ class HealthWindow(QDialog):
         self.stats_year.setRange(2000, 2100)
         self.stats_year.setValue(QDate.currentDate().year())
         self.stats_week = QComboBox()
-        self.stats_summary_label = QLabel()
         self.stats_export_button = QPushButton("导出健康报告")
         controls.addWidget(QLabel("范围"))
         controls.addWidget(self.stats_mode)
         controls.addWidget(self.stats_date)
-        controls.addWidget(QLabel("年"))
         controls.addWidget(self.stats_year)
         controls.addWidget(self.stats_week)
-        controls.addWidget(self.stats_summary_label, 1)
+        self.stretch_label = QLabel()
+        controls.addWidget(self.stretch_label, 1)
         controls.addWidget(self.stats_export_button)
         layout.addLayout(controls)
+        self.stats_summary_label = QLabel()
+        layout.addWidget(self.stats_summary_label)
         self.stats_table = QTableWidget(0, 5)
         self.stats_table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
