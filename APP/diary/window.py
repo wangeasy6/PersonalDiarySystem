@@ -1649,6 +1649,7 @@ class MainWindow(QMainWindow):
         self.plan_input.setObjectName("taskGoalInput")
         self.estimate_input = QSpinBox()
         self.estimate_input.setRange(0, 1440)
+        self.estimate_input.setSingleStep(30)
         self.estimate_input.setSpecialValueText("不设置")
         form.addRow("任务名 *", self.name_input)
         form.addRow("具体描述", self.description_input)
@@ -1755,8 +1756,23 @@ class MainWindow(QMainWindow):
     def _goal_plan_label(goal: dict) -> str:
         return f"[{goal['period']}] {goal['title']}"
 
-    def populate_goal_plans(self, combo: QComboBox) -> None:
+    @staticmethod
+    def _most_specific_goals(goals: list[dict]) -> list[dict]:
+        """只保留最具体的目标：含有其他候选下级目标的目标不显示。"""
+        candidate_ids = {goal["id"] for goal in goals}
+        parent_ids = {
+            goal.get("parent_goal_id")
+            for goal in goals
+            if goal.get("parent_goal_id") in candidate_ids
+        }
+        return [goal for goal in goals if goal["id"] not in parent_ids]
+
+    def populate_goal_plans(
+        self, combo: QComboBox, include_parent_goals: bool = True
+    ) -> None:
         goals = self.service.goals()
+        if not include_parent_goals:
+            goals = self._most_specific_goals(goals)
         selected_goal_id = combo.currentData()
         combo.blockSignals(True)
         combo.clear()
@@ -2275,18 +2291,39 @@ class MainWindow(QMainWindow):
         description_input.setMaximumHeight(90)
         plan_input = QComboBox()
         plan_input.setObjectName("taskGoalInput")
+        show_parent_goals = QCheckBox("显示上级目标")
+        show_parent_goals.setObjectName("showParentGoalsInput")
+        show_parent_goals.setToolTip(
+            "默认只列出最具体的目标；勾选后同时列出含有下级目标的上级目标"
+        )
         try:
             name_input.addItems(self.service.incomplete_task_names_for_today())
-            self.populate_goal_plans(plan_input)
+            self.populate_goal_plans(plan_input, include_parent_goals=False)
         except sqlite3.Error as error:
             QMessageBox.warning(self, "读取执行表单数据失败", str(error))
             return
         estimate_input = QSpinBox()
         estimate_input.setRange(0, 1440)
+        estimate_input.setSingleStep(30)
         estimate_input.setSpecialValueText("不设置")
         form.addRow("任务名 *", name_input)
         form.addRow("具体描述", description_input)
-        form.addRow("相关计划", plan_input)
+        plan_row = QWidget()
+        plan_row_layout = QHBoxLayout(plan_row)
+        plan_row_layout.setContentsMargins(0, 0, 0, 0)
+        plan_row_layout.addWidget(plan_input, 1)
+        plan_row_layout.addWidget(show_parent_goals)
+        form.addRow("相关计划", plan_row)
+
+        def refresh_plan_options(include_parent_goals: bool) -> None:
+            try:
+                self.populate_goal_plans(
+                    plan_input, include_parent_goals=include_parent_goals
+                )
+            except sqlite3.Error as error:
+                QMessageBox.warning(dialog, "读取执行表单数据失败", str(error))
+
+        show_parent_goals.toggled.connect(refresh_plan_options)
         form.addRow("预计时间（分钟）", estimate_input)
         layout.addLayout(form)
         button_layout = QHBoxLayout()

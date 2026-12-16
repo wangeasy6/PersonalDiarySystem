@@ -7,7 +7,7 @@ from diary.hotkey import parse_global_hotkey
 
 class GlobalHotkeyTests(unittest.TestCase):
     def test_parses_default_shift_r_shortcut(self) -> None:
-        self.assertEqual(parse_global_hotkey("Shift+R"), ("Shift+R", ord("R"), 0x0004))
+        self.assertEqual(parse_global_hotkey("Ctrl+Shift+D"), ("Ctrl+Shift+D", ord("R"), 0x0004))
 
     def test_parses_control_alt_function_key(self) -> None:
         self.assertEqual(

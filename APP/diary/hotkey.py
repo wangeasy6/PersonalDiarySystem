@@ -9,7 +9,7 @@ from PySide6.QtCore import QAbstractNativeEventFilter, Qt
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QApplication
 
-DEFAULT_WAKE_SHORTCUT = "Shift+R"
+DEFAULT_WAKE_SHORTCUT = "Ctrl+Shift+D"
 WM_HOTKEY = 0x0312
 HOTKEY_ID = 0xA731
 

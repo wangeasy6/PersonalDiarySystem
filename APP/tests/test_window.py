@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QDialog,
     QLineEdit,
@@ -391,7 +392,7 @@ class MainWindowTransitionTests(unittest.TestCase):
         self.assertTrue(self.window._always_on_top)
 
     def test_system_settings_center_buttons_and_dismiss_on_deactivation(self) -> None:
-        dialog = SystemSettingsDialog(self.window, False, "Shift+R")
+        dialog = SystemSettingsDialog(self.window, False, "Ctrl+Shift+D")
         margins = dialog.layout().contentsMargins()
         self.assertEqual(
             (margins.left(), margins.top(), margins.right(), margins.bottom()),
@@ -411,13 +412,13 @@ class MainWindowTransitionTests(unittest.TestCase):
 
     def test_initializes_global_wake_hotkey(self) -> None:
         with patch("diary.window.GlobalHotkeyManager") as manager_type:
-            manager_type.return_value.set_shortcut.return_value = "Shift+R"
+            manager_type.return_value.set_shortcut.return_value = "Ctrl+Shift+D"
             self.window.initialize_wake_hotkey()
 
         manager_type.assert_called_once_with(
             self.app, self.window.wake_window
         )
-        manager_type.return_value.set_shortcut.assert_called_once_with("Shift+R")
+        manager_type.return_value.set_shortcut.assert_called_once_with("Ctrl+Shift+D")
         self.window.release_wake_hotkey()
 
     def test_global_wake_shortcut_minimizes_active_window(self) -> None:
@@ -518,6 +519,73 @@ class MainWindowTransitionTests(unittest.TestCase):
         self.assertEqual(state["status"], "EXECUTE")
         self.assertEqual(state["goal_id"], goal_id)
         self.assertEqual(state["plan"], "[月] 月度目标")
+
+    def test_execute_dialog_exposes_parent_goals_only_on_request(self) -> None:
+        today = date.today()
+        year_id = self.service.create_goal(
+            "年", "年度目标", today, today, today + timedelta(days=30),
+            "学习", "", 100, 0, 0, False,
+        )
+        month_id = self.service.create_goal(
+            "月", "月度目标", today, today, today + timedelta(days=10),
+            "学习", "", 20, 0, 0, False, parent_goal_id=year_id,
+        )
+        week_id = self.service.create_goal(
+            "周", "周度目标", today, today, today + timedelta(days=2),
+            "学习", "", 5, 0, 0, False, parent_goal_id=month_id,
+        )
+        independent_id = self.service.create_goal(
+            "月", "独立月目标", today, today + timedelta(days=1),
+            today + timedelta(days=12), "学习", "", 10, 0, 0, False,
+        )
+        self.service.transition("SCHEDULE")
+        self.window.refresh_all()
+        seen: dict[str, list] = {}
+
+        def option_ids(combo: QComboBox) -> list:
+            return [combo.itemData(index) for index in range(1, combo.count())]
+
+        def inspect(dialog: QDialog) -> QDialog.DialogCode:
+            goal_input = dialog.findChild(QComboBox, "taskGoalInput")
+            show_parents = dialog.findChild(QCheckBox, "showParentGoalsInput")
+            self.assertIsNotNone(goal_input)
+            self.assertIsNotNone(show_parents)
+            self.assertFalse(show_parents.isChecked())
+            seen["default"] = option_ids(goal_input)
+            show_parents.setChecked(True)
+            seen["expanded"] = option_ids(goal_input)
+            show_parents.setChecked(False)
+            seen["collapsed"] = option_ids(goal_input)
+            return QDialog.DialogCode.Rejected
+
+        with patch.object(QDialog, "exec", new=inspect):
+            self.window.open_execute_dialog()
+
+        self.assertEqual(set(seen["default"]), {week_id, independent_id})
+        self.assertEqual(
+            set(seen["expanded"]),
+            {year_id, month_id, week_id, independent_id},
+        )
+        self.assertEqual(set(seen["collapsed"]), {week_id, independent_id})
+
+    def test_archived_child_does_not_hide_parent_goal(self) -> None:
+        today = date.today()
+        parent_id = self.service.create_goal(
+            "月", "进行中月目标", today, today, today + timedelta(days=10),
+            "学习", "", 20, 0, 0, False,
+        )
+        self.service.create_goal(
+            "周", "已归档周目标", today, today - timedelta(days=7),
+            today - timedelta(days=1), "学习", "", 5, 0, 0, False,
+            parent_goal_id=parent_id,
+        )
+        combo = QComboBox()
+        self.window.populate_goal_plans(combo, include_parent_goals=False)
+        self.assertEqual(
+            [combo.itemData(index) for index in range(1, combo.count())],
+            [parent_id],
+        )
+        combo.deleteLater()
 
     def test_goal_tabs_switch_to_selected_period(self) -> None:
         today = date.today()
