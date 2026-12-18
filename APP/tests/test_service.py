@@ -7,7 +7,7 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from diary.database import Database, migrate_database_location
+from diary.database import Database, SCHEMA, migrate_database_location
 from diary.service import DiaryService, default_database_path
 
 
@@ -210,9 +210,22 @@ class DiaryServiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.service.create_goal(*values)
         values = ("周", "目标", date.today(), date.today(), date.today(),
-                  "学习", "", 1.0, 10, 101, False)
+                  "学习", "", 1.0, 10, -1, False)
         with self.assertRaises(ValueError):
             self.service.create_goal(*values)
+
+    def test_goal_progress_can_exceed_100_percent(self) -> None:
+        today = date.today()
+        goal_id = self.service.create_goal(
+            "周", "超额进度目标", today, today, today, "学习", "",
+            1, 10, 150, False,
+        )
+        self.assertEqual(self.service.goals()[0]["progress"], 150)
+        self.service.update_goal(
+            goal_id, "周", "超额进度目标", today, today, today, "学习", "",
+            1, 10, 10000000, False,
+        )
+        self.assertEqual(self.service.goals()[0]["progress"], 10000000)
 
     def test_goal_schema_upgrade_preserves_existing_task_and_state_data(self) -> None:
         with self.database.connect() as connection:
@@ -309,7 +322,68 @@ class DiaryServiceTests(unittest.TestCase):
         self.assertEqual(goal["accumulated_hours"], 0)
         self.assertIsNone(goal["parent_goal_id"])
         self.assertNotIn("short_name", goal_columns)
-        self.assertEqual(version, 10)
+        self.assertEqual(version, 11)
+        self.assertEqual(violations, [])
+
+    def test_database_migrates_goal_progress_limit_and_preserves_links(self) -> None:
+        legacy_path = Path(self.temp_dir.name) / "progress-legacy.sqlite3"
+        legacy_schema = SCHEMA.replace(
+            "progress INTEGER NOT NULL CHECK (progress >= 0)",
+            "progress INTEGER NOT NULL CHECK (progress BETWEEN 0 AND 100)",
+        )
+        connection = sqlite3.connect(legacy_path)
+        try:
+            connection.executescript(legacy_schema)
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute(
+                "INSERT INTO goals(id, period, title, created_date, start_date, "
+                "end_date, category, details, estimated_hours, reward_score, "
+                "progress, is_completed, accumulated_hours) VALUES "
+                "('parent', '年', '长期目标', '2026-01-01', '2026-01-01', "
+                "'2026-12-31', '学习', '', 10, 5, 50, 0, 0)"
+            )
+            connection.execute(
+                "INSERT INTO goals(id, period, title, created_date, start_date, "
+                "end_date, category, details, estimated_hours, reward_score, "
+                "progress, is_completed, accumulated_hours, parent_goal_id) VALUES "
+                "('child', '月', '短期目标', '2026-01-01', '2026-01-01', "
+                "'2026-01-31', '学习', '', 5, 5, 30, 0, 0, 'parent')"
+            )
+            connection.execute(
+                "INSERT INTO tasks(id, name, description, plan, started_at, goal_id) "
+                "VALUES ('task', '任务', '', '', '2026-01-01T10:00:00+08:00', 'child')"
+            )
+            connection.execute("PRAGMA user_version = 10")
+            connection.commit()
+        finally:
+            connection.close()
+
+        migrated = Database(legacy_path)
+        with migrated.connect() as connection:
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            connection.execute(
+                "UPDATE goals SET progress = 150 WHERE id = 'child'"
+            )
+            progress = connection.execute(
+                "SELECT progress FROM goals WHERE id = 'child'"
+            ).fetchone()[0]
+            connection.execute("DELETE FROM goals WHERE id = 'parent'")
+            parent_link = connection.execute(
+                "SELECT parent_goal_id FROM goals WHERE id = 'child'"
+            ).fetchone()[0]
+            task_goal_before = connection.execute(
+                "SELECT goal_id FROM tasks WHERE id = 'task'"
+            ).fetchone()[0]
+            connection.execute("DELETE FROM goals WHERE id = 'child'")
+            task_goal_after = connection.execute(
+                "SELECT goal_id FROM tasks WHERE id = 'task'"
+            ).fetchone()[0]
+            violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+        self.assertEqual(version, 11)
+        self.assertEqual(progress, 150)
+        self.assertIsNone(parent_link)
+        self.assertEqual(task_goal_before, "child")
+        self.assertIsNone(task_goal_after)
         self.assertEqual(violations, [])
 
     def test_rest_substates_and_custom_consumer_item_are_persisted(self) -> None:

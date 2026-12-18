@@ -387,7 +387,7 @@ class GoalEditorDialog(QDialog):
         self.reward_score_input = QSpinBox()
         self.reward_score_input.setRange(0, 10000000)
         self.progress_input = QSpinBox()
-        self.progress_input.setRange(0, 100)
+        self.progress_input.setRange(0, 10000000)
         self.progress_input.setSuffix("%")
         self.completed_input = QCheckBox("已完成")
         self.accumulated_hours_label = QLabel(

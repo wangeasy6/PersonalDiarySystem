@@ -199,9 +199,9 @@ class DiaryService:
         if (
             isinstance(progress, bool)
             or not isinstance(progress, int)
-            or not 0 <= progress <= 100
+            or not 0 <= progress
         ):
-            raise ValueError("当前进度须为 0 到 100")
+            raise ValueError("当前进度须大于等于 0")
         if not isinstance(is_completed, bool):
             raise ValueError("完成情况格式无效")
         if parent_goal_id is not None and (

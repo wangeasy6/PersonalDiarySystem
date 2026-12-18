@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS goals (
     details TEXT NOT NULL,
     estimated_hours REAL NOT NULL CHECK (estimated_hours >= 0),
     reward_score INTEGER NOT NULL CHECK (reward_score >= 0),
-    progress INTEGER NOT NULL CHECK (progress BETWEEN 0 AND 100),
+    progress INTEGER NOT NULL CHECK (progress >= 0),
     is_completed INTEGER NOT NULL DEFAULT 0 CHECK (is_completed IN (0, 1)),
     accumulated_hours REAL NOT NULL DEFAULT 0 CHECK (accumulated_hours >= 0),
     parent_goal_id TEXT REFERENCES goals(id) ON DELETE SET NULL
@@ -111,7 +111,7 @@ CREATE INDEX IF NOT EXISTS health_records_occurred_at ON health_records(occurred
 CREATE INDEX IF NOT EXISTS health_records_item ON health_records(item_id);
 """
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 STATUS_SCHEMA_VERSION = 5
 LOCATION_MIGRATION_SETTING = "database_migrated_from"
 
@@ -227,6 +227,8 @@ class Database:
                 )
             if "short_name" in goal_columns:
                 connection.execute("ALTER TABLE goals DROP COLUMN short_name")
+            if self._goals_has_progress_upper_bound(connection):
+                self._migrate_goal_progress_limit(connection)
             segment_columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(state_segments)")
             }
@@ -242,6 +244,74 @@ class Database:
             if version < STATUS_SCHEMA_VERSION or not self._has_current_status_schema(connection):
                 self._migrate_status_codes(connection)
             connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+    @staticmethod
+    def _goals_has_progress_upper_bound(connection: sqlite3.Connection) -> bool:
+        schema = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'goals'"
+        ).fetchone()
+        if schema is None or schema["sql"] is None:
+            return False
+        normalized = " ".join(schema["sql"].split()).lower()
+        return "progress between 0 and 100" in normalized
+
+    @staticmethod
+    def _migrate_goal_progress_limit(connection: sqlite3.Connection) -> None:
+        connection.execute("PRAGMA foreign_keys = OFF")
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                """
+                CREATE TABLE goals_progress_migration (
+                    id TEXT PRIMARY KEY,
+                    period TEXT NOT NULL CHECK (period IN ('周', '月', '季', '年', '长期')),
+                    title TEXT NOT NULL,
+                    created_date TEXT NOT NULL,
+                    start_date TEXT NOT NULL,
+                    end_date TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    details TEXT NOT NULL,
+                    estimated_hours REAL NOT NULL CHECK (estimated_hours >= 0),
+                    reward_score INTEGER NOT NULL CHECK (reward_score >= 0),
+                    progress INTEGER NOT NULL CHECK (progress >= 0),
+                    is_completed INTEGER NOT NULL DEFAULT 0 CHECK (is_completed IN (0, 1)),
+                    accumulated_hours REAL NOT NULL DEFAULT 0 CHECK (accumulated_hours >= 0),
+                    parent_goal_id TEXT REFERENCES goals(id) ON DELETE SET NULL
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO goals_progress_migration(
+                    id, period, title, created_date, start_date, end_date,
+                    category, details, estimated_hours, reward_score,
+                    progress, is_completed, accumulated_hours, parent_goal_id
+                )
+                SELECT id, period, title, created_date, start_date, end_date,
+                       category, details, estimated_hours, reward_score,
+                       progress, is_completed, accumulated_hours, parent_goal_id
+                FROM goals
+                """
+            )
+            connection.execute("DROP TABLE goals")
+            connection.execute(
+                "ALTER TABLE goals_progress_migration RENAME TO goals"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS goals_dates ON goals(start_date, end_date)"
+            )
+            violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+            if violations:
+                raise sqlite3.IntegrityError(
+                    f"数据库迁移后存在 {len(violations)} 条外键错误"
+                )
+            connection.execute("COMMIT")
+        except Exception:
+            if connection.in_transaction:
+                connection.execute("ROLLBACK")
+            raise
+        finally:
+            connection.execute("PRAGMA foreign_keys = ON")
 
     @staticmethod
     def _has_current_status_schema(connection: sqlite3.Connection) -> bool:
